@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sayagain-ws-sut"
+version = "0.2.0"
+description = "Local WebSocket mock SUT for SayAgain with audio/LLM support"
+readme = "README.md"
+license = {text = "GPL-3.0-or-later"}
+classifiers = [
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+]
+requires-python = ">=3.11"
+dependencies = [
+    "websockets>=13.1",
+    "faster-whisper>=0.10.0",
+    "ollama>=0.6.5",
+    "piper-tts>=1.9.2",
+    "librosa>=0.10.0",
+]
+
+[project.scripts]
+sayagain-ws-sut = "sayagain_ws_sut.server:main"
+
+[tool.setuptools.packages.find]
+include = ["sayagain_ws_sut*"]
