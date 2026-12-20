@@ -1,125 +1,44 @@
-# SayAgain WebSocket Audio SUT
+# Say-Again single-call audio SUT
 
-This repository provides a local WebSocket system under test for Say-Again:
+A local mock voice assistant for the companion Say-Again evaluator:
 
 ```text
-Input Opus -> faster-whisper STT -> Ollama reply -> Piper TTS -> Output Opus
+Ogg Opus → FFmpeg → Whisper small (CPU float32) → Ollama → Piper → Ogg Opus
 ```
 
-It has no scenario access. It receives only WebSocket audio input and maintains
-a short in-memory conversation history per evaluator connection.
+The server accepts **one active WebSocket session**. A second connection receives `audio.error`/close 1013 and cannot reset active history. The parent event loop remains responsive while a reusable child process owns blocking STT/LLM/TTS work. A disconnected or timed-out call kills and reaps the worker process group before a new session is accepted. A cleanup failure requires service restart. Normal sequential calls reuse models and reset history.
 
-## Recommended run mode
+## Run with the evaluator
 
-Start the complete stack from the **Say-Again prototype repository**, not from
-this directory:
+Use the evaluator's [local runbook](https://github.com/emilian-m/say-again-mvp/blob/codex/reliable-local-evaluation/docs/local-runbook.md). Its Compose project builds this repository, starts shared Ollama, explicitly prepares models, and runs an individual scenario or a serial batch. Set `SUT_REPO_DIR` if checkouts are not siblings.
+
+The SUT never reads scenarios or expected appointment facts. It is a conversational mock with no appointment store or calendar tools.
+
+## Native server
 
 ```bash
-cd /absolute/path/to/say-again-prototype
-export SUT_REPO_DIR=/absolute/path/to/sayagain-ws-sut
-docker compose up -d --build sut
-docker compose --profile evaluator up --build evaluator
+uv sync --locked
+uv run --locked sayagain-ws-sut \
+  --host 127.0.0.1 --port 8765 \
+  --ollama-host http://127.0.0.1:11434 --ollama-model qwen2.5:7b \
+  --whisper-model small --piper-voice /path/to/de_DE-kerstin-medium.onnx \
+  --operation-timeout 180
 ```
 
-That Compose project owns the `evaluator`, `sut`, and `ollama` containers and puts
-them on one network. Repositories may be stored in unrelated filesystem
-locations.
+Provide FFmpeg/libopus, Ollama/model, and the Piper voice plus adjacent JSON. The explicit `session.prepare` request warms the actual speech/model paths and clears warmup history; a TCP socket probe is liveness only. Whisper/voice/model downloads require network on first preparation. Readiness polling never runs repeated model generation.
 
-## Local server
+## Protocol
 
-To run the SUT without the full Compose stack:
+Send `audio.input` with `codec: opus` and base64 Ogg Opus `audio_bytes`. A successful `audio.output` contains output audio, recognized caller `transcription`, generated `response`, sample rate, actual runtime `metadata`, and model diagnostics. Send `session.prepare` to receive `session.ready` after real preparation. Malformed input and processing errors return `audio.error`; pipeline failures close the session.
+
+No streaming, interruptions, Twilio Media Streams, or real appointment operations are implemented. The evaluator's separate judgment is based on response text; saved audio remains important diagnostic evidence.
+
+## Tests and release
 
 ```bash
-uv sync
-uv run sayagain-ws-sut \
-  --host 127.0.0.1 \
-  --port 8765 \
-  --ollama-host http://127.0.0.1:11434 \
-  --ollama-model qwen2.5:7b \
-  --piper-voice /path/to/de_DE-kerstin-medium.onnx
+uv lock --check
+uv sync --locked --extra test
+uv run --locked --extra test pytest
 ```
 
-Requirements are:
-
-- Ollama running and reachable at `--ollama-host`;
-- FFmpeg with `libopus` support for Ogg Opus conversion;
-- a Piper voice `.onnx` file and its adjacent `.onnx.json`;
-- network access on first use to download the Whisper model.
-
-Default runtime values are `base` Whisper, `qwen2.5:7b`, German transcription,
-and the female German Kerstin Piper voice. The Say-Again caller uses the male
-Thorsten voice by default, so the two speakers are audibly distinct.
-
-## WebSocket protocol
-
-Input:
-
-```json
-{"type":"audio.input","codec":"opus","audio_bytes":"<base64 Ogg Opus>"}
-```
-
-Successful output:
-
-```json
-{
-  "type": "audio.output",
-  "codec": "opus",
-  "audio_bytes": "<base64 Ogg Opus>",
-  "transcription": "What Whisper heard",
-  "response": "What Ollama generated",
-  "sample_rate": 22050
-}
-```
-
-Processing errors return:
-
-```json
-{"type":"audio.error","message":"Description","transcription":""}
-```
-
-The SUT converts Ogg Opus input to WAV for Whisper and converts Piper WAV
-output back to Ogg Opus with FFmpeg.
-
-## Resource controls
-
-- Replies are limited to 64 generated tokens. The prompt instructs the SUT to
-  request only missing task details, confirm a completed outcome in one
-  sentence, and avoid generic follow-up questions or invented email actions.
-- Conversation history retains at most four exchanges.
-- The SUT is CPU-based by default.
-- The evaluator owns the 300-second (5-minute) total conversation timeout.
-
-## Logs and tests
-
-From the prototype Compose project:
-
-```bash
-docker compose logs -f sut
-docker compose logs -f ollama
-```
-
-Clean up the project stack from the prototype directory:
-
-```bash
-docker compose --profile evaluator down
-```
-
-Use `--volumes` to delete the shared Ollama/Whisper caches or `--rmi local` to
-delete locally built images. See the prototype README's Docker cleanup section
-before combining these destructive flags.
-
-Run SUT tests with:
-
-```bash
-uv run --with pytest --with pytest-asyncio pytest
-```
-
-## License and attribution
-
-This project's original code is licensed under GPL-3.0-or-later; see
-[LICENSE](LICENSE). Dependencies, models, and voice data retain their own
-licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the
-release checklist and model attributions.
-
-Audio and transcript content may be sensitive. The SUT logs transcribed input
-and generated replies at INFO level; do not expose those logs publicly.
+Tests include busy-connection history protection, disconnect draining and actual worker-process timeout cleanup. Docker checks lock freshness before frozen installation. Code is GPL-3.0-or-later; see [third-party notices](THIRD_PARTY_NOTICES.md) for voice/model attribution. Logs and returned diagnostics include fictional conversation/model content; use an appropriate local output location for other data.
