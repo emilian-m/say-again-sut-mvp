@@ -38,7 +38,7 @@ No streaming, interruptions, Twilio Media Streams, or real appointment operation
 ```bash
 uv lock --check
 uv sync --locked --extra test
-uv run --locked --extra test pytest
+uv run --locked --extra test python -m pytest
 ```
 
 Tests include busy-connection history protection, disconnect draining and actual worker-process timeout cleanup. Docker checks lock freshness before frozen installation. Code is GPL-3.0-or-later; see [third-party notices](THIRD_PARTY_NOTICES.md) for voice/model attribution. Logs and returned diagnostics include fictional conversation/model content; use an appropriate local output location for other data.
