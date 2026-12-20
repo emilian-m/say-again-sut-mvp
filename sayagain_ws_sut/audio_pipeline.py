@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import wave
+from pathlib import Path
 
 import librosa
 from faster_whisper import WhisperModel
@@ -43,7 +44,7 @@ class AudioPipeline:
 
     def __init__(
         self,
-        whisper_model: str = "base",
+        whisper_model: str = "small",
         ollama_model: str = "qwen2.5:7b",
         ollama_host: str = "http://localhost:11434",
         piper_voice: str = "de_DE-kerstin-medium.onnx",
@@ -68,13 +69,15 @@ class AudioPipeline:
         self._ollama = None
         self._piper = None
         self._history: list[dict[str, str]] = []
+        self._model_digest = None
+        self._last_model_response = None
 
     @property
     def whisper(self) -> WhisperModel:
         """Lazy-load Whisper model."""
         if self._whisper is None:
             logger.info(f"Loading Whisper {self.whisper_model} model...")
-            self._whisper = WhisperModel(self.whisper_model, device="cpu")
+            self._whisper = WhisperModel(self.whisper_model, device="cpu", compute_type="float32")
         return self._whisper
 
     @property
@@ -82,7 +85,7 @@ class AudioPipeline:
         """Lazy-load Ollama client."""
         if self._ollama is None:
             logger.info(f"Connecting to Ollama at {self.ollama_host}...")
-            self._ollama = OllamaClient(host=self.ollama_host)
+            self._ollama = OllamaClient(host=self.ollama_host, timeout=60)
             self._ensure_model_available()
         return self._ollama
 
@@ -90,7 +93,8 @@ class AudioPipeline:
         """Ensure the Ollama model is downloaded."""
         try:
             models_response = self.ollama.list()
-            available_models = [m.model or m.name for m in models_response.models]
+            available_models = [m.model for m in models_response.models]
+            self._model_digest = next((m.digest for m in models_response.models if m.model == self.ollama_model), None)
             requested_model = self.ollama_model if ":" in self.ollama_model else f"{self.ollama_model}:latest"
 
             if requested_model not in available_models:
@@ -142,6 +146,7 @@ class AudioPipeline:
             format=REPLY_FORMAT,
             options={"num_predict": MAX_REPLY_TOKENS, "temperature": 0.3},
         )
+        self._last_model_response = {"content": resp["message"]["content"], "done_reason": getattr(resp, "done_reason", None)}
         answer = self._parse_reply(resp["message"]["content"])
         self._history.append({"role": "assistant", "content": answer})
         return answer
@@ -222,6 +227,7 @@ class AudioPipeline:
                 "transcription": user_text,
                 "response": bot_response,
                 "sample_rate": output_sample_rate,
+                "diagnostics": {"model_response": self._last_model_response},
             }
         except Exception as e:
             logger.error(f"Pipeline processing failed: {e}")
@@ -230,3 +236,16 @@ class AudioPipeline:
                 "transcription": "",
                 "response": "",
             }
+
+    def metadata(self):
+        return {"ollama_model": self.ollama_model, "model_digest": self._model_digest,
+                "whisper_model": self.whisper_model, "compute_type": "float32", "language": "de",
+                "piper_voice": Path(self.piper_voice).name, "sample_rate": self.sample_rate}
+
+    def prepare(self):
+        audio, _ = self._text_to_speech("Bereit.")
+        encoded = wav_to_opus(audio)
+        decoded = opus_to_wav(encoded)
+        self._speech_to_text(decoded)
+        self.ollama.generate(model=self.ollama_model, prompt="", keep_alive="5m")
+        self._history.clear()

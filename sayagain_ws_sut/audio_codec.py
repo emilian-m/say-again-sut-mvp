@@ -34,6 +34,7 @@ def _run_ffmpeg(audio: bytes, operation: str, arguments: list[str]) -> bytes:
             input=audio,
             capture_output=True,
             check=True,
+            timeout=15,
         )
     except FileNotFoundError as error:
         raise AudioCodecError("FFmpeg is required for Opus transport.") from error

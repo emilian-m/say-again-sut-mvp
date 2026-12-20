@@ -21,7 +21,7 @@ def test_audio_pipeline_initialization():
     with patch("sayagain_ws_sut.audio_pipeline.WhisperModel"), \
          patch("sayagain_ws_sut.audio_pipeline.OllamaClient"):
         pipeline = AudioPipeline()
-        assert pipeline.whisper_model == "base"
+        assert pipeline.whisper_model == "small"
         assert pipeline.ollama_model == "qwen2.5:7b"
         assert pipeline.piper_voice == "de_DE-kerstin-medium.onnx"
         assert pipeline.sample_rate == 16000
@@ -67,22 +67,12 @@ def test_audio_pipeline_custom_config():
         assert pipeline.sample_rate == 22050
 
 
-def test_server_passes_cli_configuration_to_pipeline(monkeypatch):
+def test_server_passes_cli_configuration_to_worker(monkeypatch):
     from sayagain_ws_sut import server
-
-    monkeypatch.setattr(
-        "sys.argv",
-        ["sayagain-ws-sut", "--ollama-host", "http://ollama:11434",
-         "--whisper-model", "tiny", "--ollama-model", "other",
-         "--piper-voice", "voice"],
-    )
-    with patch.object(server, "AudioPipeline") as pipeline_cls, \
-         patch.object(server, "serve_forever", new_callable=AsyncMock):
+    monkeypatch.setattr("sys.argv", ["sut", "--ollama-host", "http://ollama:11434", "--whisper-model", "tiny", "--ollama-model", "other", "--piper-voice", "voice"])
+    with patch.object(server, "PipelineWorker") as worker, patch.object(server, "serve_forever", new_callable=AsyncMock):
         server.main()
-    pipeline_cls.assert_called_once_with(
-        whisper_model="tiny", ollama_model="other",
-        ollama_host="http://ollama:11434", piper_voice="voice",
-    )
+    worker.assert_called_once_with({"ollama_host":"http://ollama:11434", "ollama_model":"other", "whisper_model":"tiny", "piper_voice":"voice"},120)
 
 
 def test_available_tagged_ollama_model_is_not_pulled():
