@@ -1,6 +1,5 @@
 """Unit tests for the audio pipeline and server."""
 
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -11,17 +10,21 @@ from sayagain_ws_sut.audio_pipeline import AudioPipeline, SYSTEM_PROMPT
 @pytest.fixture
 def pipeline():
     """Create a pipeline instance with mocked models."""
-    with patch("sayagain_ws_sut.audio_pipeline.WhisperModel"), \
-         patch("sayagain_ws_sut.audio_pipeline.OllamaClient"):
+    with (
+        patch("sayagain_ws_sut.audio_pipeline.WhisperModel"),
+        patch("sayagain_ws_sut.audio_pipeline.OllamaClient"),
+    ):
         return AudioPipeline()
 
 
 def test_audio_pipeline_initialization():
     """Test that pipeline initializes with correct defaults."""
-    with patch("sayagain_ws_sut.audio_pipeline.WhisperModel"), \
-         patch("sayagain_ws_sut.audio_pipeline.OllamaClient"):
+    with (
+        patch("sayagain_ws_sut.audio_pipeline.WhisperModel"),
+        patch("sayagain_ws_sut.audio_pipeline.OllamaClient"),
+    ):
         pipeline = AudioPipeline()
-        assert pipeline.whisper_model == "base"
+        assert pipeline.whisper_model == "small"
         assert pipeline.ollama_model == "qwen2.5:7b"
         assert pipeline.piper_voice == "de_DE-kerstin-medium.onnx"
         assert pipeline.sample_rate == 16000
@@ -33,26 +36,32 @@ def test_system_prompt_closes_completed_tasks():
     assert "E-Mail" in SYSTEM_PROMPT
 
 
-@pytest.mark.parametrize("reply", [
-    "Wann möchten Sie den Termin具体的来说 DataFrame 公司",
-    '{"reply":"```python\\ndef broken(): pass```"}',
-    '{"utterance":"not the reply field"}',
-    "not json",
-])
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Wann möchten Sie den Termin具体的来说 DataFrame 公司",
+        '{"reply":"```python\\ndef broken(): pass```"}',
+        '{"utterance":"not the reply field"}',
+        "not json",
+    ],
+)
 def test_invalid_model_replies_use_safe_fallback(reply):
     assert AudioPipeline._parse_reply(reply).startswith("Entschuldigung")
 
 
 def test_valid_structured_reply_is_extracted():
-    assert AudioPipeline._parse_reply(
-        '{"reply":"Wann möchten Sie den Termin verlegen?"}'
-    ) == "Wann möchten Sie den Termin verlegen?"
+    assert (
+        AudioPipeline._parse_reply('{"reply":"Wann möchten Sie den Termin verlegen?"}')
+        == "Wann möchten Sie den Termin verlegen?"
+    )
 
 
 def test_audio_pipeline_custom_config():
     """Test pipeline with custom configuration."""
-    with patch("sayagain_ws_sut.audio_pipeline.WhisperModel"), \
-         patch("sayagain_ws_sut.audio_pipeline.OllamaClient"):
+    with (
+        patch("sayagain_ws_sut.audio_pipeline.WhisperModel"),
+        patch("sayagain_ws_sut.audio_pipeline.OllamaClient"),
+    ):
         pipeline = AudioPipeline(
             whisper_model="small",
             ollama_model="neural-chat",
@@ -67,21 +76,36 @@ def test_audio_pipeline_custom_config():
         assert pipeline.sample_rate == 22050
 
 
-def test_server_passes_cli_configuration_to_pipeline(monkeypatch):
+def test_server_passes_cli_configuration_to_worker(monkeypatch):
     from sayagain_ws_sut import server
 
     monkeypatch.setattr(
         "sys.argv",
-        ["sayagain-ws-sut", "--ollama-host", "http://ollama:11434",
-         "--whisper-model", "tiny", "--ollama-model", "other",
-         "--piper-voice", "voice"],
+        [
+            "sut",
+            "--ollama-host",
+            "http://ollama:11434",
+            "--whisper-model",
+            "tiny",
+            "--ollama-model",
+            "other",
+            "--piper-voice",
+            "voice",
+        ],
     )
-    with patch.object(server, "AudioPipeline") as pipeline_cls, \
-         patch.object(server, "serve_forever", new_callable=AsyncMock):
+    with (
+        patch.object(server, "PipelineWorker") as worker,
+        patch.object(server, "serve_forever", new_callable=AsyncMock),
+    ):
         server.main()
-    pipeline_cls.assert_called_once_with(
-        whisper_model="tiny", ollama_model="other",
-        ollama_host="http://ollama:11434", piper_voice="voice",
+    worker.assert_called_once_with(
+        {
+            "ollama_host": "http://ollama:11434",
+            "ollama_model": "other",
+            "whisper_model": "tiny",
+            "piper_voice": "voice",
+        },
+        120,
     )
 
 
@@ -99,11 +123,12 @@ def test_available_tagged_ollama_model_is_not_pulled():
 
 def test_process_audio_handles_empty_input():
     """Test that empty audio input is handled gracefully."""
-    with patch("sayagain_ws_sut.audio_pipeline.WhisperModel"), \
-         patch("sayagain_ws_sut.audio_pipeline.OllamaClient"), \
-         patch("sayagain_ws_sut.audio_pipeline.librosa.load") as mock_load, \
-         patch("sayagain_ws_sut.audio_pipeline.opus_to_wav", return_value=b"wav"):
-
+    with (
+        patch("sayagain_ws_sut.audio_pipeline.WhisperModel"),
+        patch("sayagain_ws_sut.audio_pipeline.OllamaClient"),
+        patch("sayagain_ws_sut.audio_pipeline.librosa.load") as mock_load,
+        patch("sayagain_ws_sut.audio_pipeline.opus_to_wav", return_value=b"wav"),
+    ):
         mock_load.side_effect = Exception("Failed to load audio")
 
         pipeline = AudioPipeline()
@@ -115,8 +140,6 @@ def test_process_audio_handles_empty_input():
 
 def test_server_message_parsing():
     """Test WebSocket message parsing."""
-    import json
-    from sayagain_ws_sut import server
 
     # Valid audio input message
     msg = {
