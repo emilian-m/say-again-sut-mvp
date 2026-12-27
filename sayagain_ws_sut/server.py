@@ -5,7 +5,9 @@ import asyncio
 import json
 import logging
 import math
+import os
 from websockets.asyncio.server import serve
+from sayagain_ws_sut.locales import DEFAULT_LOCALE, LOCALES, resolve_voice
 from sayagain_ws_sut.worker import PipelineWorker
 
 logger = logging.getLogger(__name__)
@@ -120,7 +122,8 @@ def main():
     parser.add_argument(
         "--whisper-model", default="small", choices=["tiny", "base", "small", "medium", "large"]
     )
-    parser.add_argument("--piper-voice", default="de_DE-kerstin-medium.onnx")
+    parser.add_argument("--locale", choices=LOCALES, default=os.getenv("SUT_LOCALE", DEFAULT_LOCALE))
+    parser.add_argument("--piper-voice", help="Override the locale-specific Piper ONNX path")
     parser.add_argument("--operation-timeout", type=float, default=120)
     parser.add_argument(
         "--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"]
@@ -131,8 +134,13 @@ def main():
     logging.basicConfig(
         level=getattr(logging, args.log_level), format="%(asctime)s %(levelname)s %(message)s"
     )
+    try:
+        args.piper_voice = resolve_voice(args.locale, args.piper_voice)
+    except ValueError as exc:
+        parser.error(str(exc))
     config = {
-        k: getattr(args, k) for k in ["ollama_host", "ollama_model", "whisper_model", "piper_voice"]
+        k: getattr(args, k)
+        for k in ["locale", "ollama_host", "ollama_model", "whisper_model", "piper_voice"]
     }
     asyncio.run(serve_forever(args.host, args.port, PipelineWorker(config, args.operation_timeout)))
 

@@ -29,8 +29,21 @@ model.
 |---|---|---|
 | [Ollama](https://github.com/ollama/ollama) container/runtime | MIT | supplied by `ollama/ollama`; retain the exact image tag's notices when redistributing it |
 | `qwen2.5:7b` Ollama model | [Apache-2.0](https://ollama.com/library/qwen2.5:7b-instruct/blobs/832dd9e00a68) | downloaded at runtime into a volume |
-| `Systran/faster-whisper-base` CTranslate2 model | [MIT](https://huggingface.co/Systran/faster-whisper-base) | downloaded on first SUT use |
-| [de_DE-kerstin-medium](https://huggingface.co/rhasspy/piper-voices/tree/main/de/de_DE/kerstin/medium) Piper voice | direct dataset: CC0; base dataset: CC BY 4.0; model-weight rights not determined by Piper | downloaded during image build; voice and base model cards retained in `LICENSES/` |
+| `Systran/faster-whisper-small` CTranslate2 model (default) | [MIT](https://huggingface.co/Systran/faster-whisper-small) | downloaded on first SUT use |
+| [de_DE-kerstin-medium](https://huggingface.co/rhasspy/piper-voices/tree/main/de/de_DE/kerstin/medium) Piper voice | direct dataset: CC0; base dataset: CC BY 4.0; model-weight rights not determined by Piper | downloaded for de-DE builds only; voice and base model cards retained in `LICENSES/` |
+| [en_US-kristin-medium](https://huggingface.co/rhasspy/piper-voices/tree/6992629d6fdfcf57cbf19cae34e747a532a390f6/en/en_US/kristin/medium) | Bryce Beattie lists the voice as public domain. The LibriVox dataset is public domain. | en-US builds only. See [retained credits](LICENSES/KRISTIN_MODEL_CARD.md). |
+
+Both voices come from Rhasspy's `piper-voices` revision
+`6992629d6fdfcf57cbf19cae34e747a532a390f6`. The Kerstin card does not
+name an individual model author. Rhasspy distributes the model.
+
+### Unresolved licensing for German model weights
+
+The right to redistribute or commercially use the `de_DE-kerstin-medium`
+ONNX weights remains unverified. German Docker builds include these weights.
+Obtain explicit permission or verify applicable model terms before distributing
+the weights or images containing them. Dataset licenses alone do not establish
+those rights.
 
 The Kerstin model card identifies its direct voice dataset as CC0 and says the
 voice was fine-tuned from `hifi_tts_92`. That base uses Hi-Fi TTS reader 92,

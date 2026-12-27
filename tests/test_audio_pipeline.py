@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from sayagain_ws_sut.audio_pipeline import AudioPipeline, SYSTEM_PROMPT
+from sayagain_ws_sut.audio_pipeline import AudioPipeline
 
 
 @pytest.fixture
@@ -31,9 +31,10 @@ def test_audio_pipeline_initialization():
 
 
 def test_system_prompt_closes_completed_tasks():
-    assert "keine weitere Frage" in SYSTEM_PROMPT
-    assert "keine Bitte" in SYSTEM_PROMPT
-    assert "E-Mail" in SYSTEM_PROMPT
+    prompt = AudioPipeline().settings.prompt
+    assert "keine weitere Frage" in prompt
+    assert "keine Bitte" in prompt
+    assert "E-Mail" in prompt
 
 
 @pytest.mark.parametrize(
@@ -46,12 +47,12 @@ def test_system_prompt_closes_completed_tasks():
     ],
 )
 def test_invalid_model_replies_use_safe_fallback(reply):
-    assert AudioPipeline._parse_reply(reply).startswith("Entschuldigung")
+    assert AudioPipeline()._parse_reply(reply).startswith("Entschuldigung")
 
 
 def test_valid_structured_reply_is_extracted():
     assert (
-        AudioPipeline._parse_reply('{"reply":"Wann möchten Sie den Termin verlegen?"}')
+        AudioPipeline()._parse_reply('{"reply":"Wann möchten Sie den Termin verlegen?"}')
         == "Wann möchten Sie den Termin verlegen?"
     )
 
@@ -66,6 +67,7 @@ def test_audio_pipeline_custom_config():
             whisper_model="small",
             ollama_model="neural-chat",
             ollama_host="http://remote:11434",
+            locale="en-US",
             piper_voice="en_US-ryan-medium",
             sample_rate=22050,
         )
@@ -83,6 +85,8 @@ def test_server_passes_cli_configuration_to_worker(monkeypatch):
         "sys.argv",
         [
             "sut",
+            "--locale",
+            "en-US",
             "--ollama-host",
             "http://ollama:11434",
             "--whisper-model",
@@ -90,7 +94,7 @@ def test_server_passes_cli_configuration_to_worker(monkeypatch):
             "--ollama-model",
             "other",
             "--piper-voice",
-            "voice",
+            "en_US-custom-medium.onnx",
         ],
     )
     with (
@@ -100,10 +104,11 @@ def test_server_passes_cli_configuration_to_worker(monkeypatch):
         server.main()
     worker.assert_called_once_with(
         {
+            "locale": "en-US",
             "ollama_host": "http://ollama:11434",
             "ollama_model": "other",
             "whisper_model": "tiny",
-            "piper_voice": "voice",
+            "piper_voice": "en_US-custom-medium.onnx",
         },
         120,
     )

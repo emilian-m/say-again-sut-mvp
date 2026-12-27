@@ -6,10 +6,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libsndfi
 COPY pyproject.toml uv.lock README.md LICENSE THIRD_PARTY_NOTICES.md ./
 COPY LICENSES/ LICENSES/
 COPY sayagain_ws_sut/ sayagain_ws_sut/
-RUN uv lock --check && uv sync --frozen --no-dev --no-editable \
-    && /app/.venv/bin/python -m piper_tts.download_voices --download-dir /app de_DE-kerstin-medium
+RUN uv lock --check && uv sync --frozen --no-dev --no-editable
+ARG SUT_LOCALE=de-DE
+ENV SUT_LOCALE=$SUT_LOCALE
+RUN /app/.venv/bin/python -m sayagain_ws_sut.provision_voice "$SUT_LOCALE"
+COPY tests/test_speech.py tests/
+RUN REQUIRE_VOICE="$SUT_LOCALE" /app/.venv/bin/python -m unittest discover -s tests -p test_speech.py
 ARG SOURCE_REVISION=unknown
 ENV SOURCE_REVISION=$SOURCE_REVISION
 ENV PATH=/app/.venv/bin:$PATH
 ENTRYPOINT ["sayagain-ws-sut"]
-CMD ["--host", "0.0.0.0", "--port", "8765", "--piper-voice", "/app/de_DE-kerstin-medium.onnx"]
+CMD ["--host", "0.0.0.0", "--port", "8765"]

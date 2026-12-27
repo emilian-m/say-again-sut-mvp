@@ -15,19 +15,10 @@ from ollama import Client as OllamaClient
 from piper_tts import PiperVoice
 
 from sayagain_ws_sut.audio_codec import opus_to_wav, wav_to_opus
+from sayagain_ws_sut.locales import DEFAULT_LOCALE, LOCALES, resolve_voice
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = (
-    "Du bist ein Telefon-Assistent. Antworte auf Deutsch in höchstens zwei kurzen "
-    "Sätzen. Frage nur nach Informationen, die für die laufende Aufgabe fehlen. "
-    "Sobald alle Angaben bestätigt sind, bestätige das Ergebnis in genau einem "
-    "abschließenden Satz. Dann keine weitere Frage, kein Angebot und keine Bitte "
-    "um weitere Anliegen, Fragen, Anmerkungen oder E-Mails. Behaupte niemals, "
-    "eine E-Mail oder andere Aktion außerhalb dieses Gesprächs durchgeführt zu haben. "
-    "Gib ausschließlich eine kurze deutsche Gesprächsäußerung zurück. Keine "
-    "Erklärungen, kein Code, keine Übersetzung und keine andere Sprache."
-)
 MAX_REPLY_TOKENS = 64
 MAX_HISTORY_TURNS = 4
 REPLY_FORMAT = {
@@ -37,7 +28,6 @@ REPLY_FORMAT = {
     "additionalProperties": False,
 }
 INVALID_REPLY_CHARS = re.compile(r"[\u2e80-\u9fff\uac00-\ud7af]")
-SAFE_REPLY = "Entschuldigung, bitte wiederholen Sie Ihre Anfrage."
 
 
 class AudioPipeline:
@@ -48,8 +38,9 @@ class AudioPipeline:
         whisper_model: str = "small",
         ollama_model: str = "qwen2.5:7b",
         ollama_host: str = "http://localhost:11434",
-        piper_voice: str = "de_DE-kerstin-medium.onnx",
+        piper_voice: str | None = None,
         sample_rate: int = 16000,
+        locale: str = DEFAULT_LOCALE,
     ):
         """Initialize the audio pipeline with configured models.
 
@@ -59,11 +50,14 @@ class AudioPipeline:
             ollama_host: Ollama API endpoint
             piper_voice: Piper voice/model identifier
             sample_rate: Default audio sample rate (Hz)
+            locale: Conversation and speech locale
         """
         self.whisper_model = whisper_model
         self.ollama_model = ollama_model
         self.ollama_host = ollama_host
-        self.piper_voice = piper_voice
+        self.piper_voice = resolve_voice(locale, piper_voice)
+        self.locale = locale
+        self.settings = LOCALES[locale]
         self.sample_rate = sample_rate
 
         self._whisper = None
@@ -125,7 +119,7 @@ class AudioPipeline:
             audio_data, _ = librosa.load(io.BytesIO(audio_bytes), sr=sample_rate, mono=True)
 
             # Run Whisper
-            segments, info = self.whisper.transcribe(audio_data, language="de")
+            segments, info = self.whisper.transcribe(audio_data, language=self.settings.language)
             text = "".join(segment.text for segment in segments).strip()
 
             if not text:
@@ -145,7 +139,7 @@ class AudioPipeline:
         self._history = self._history[-2 * MAX_HISTORY_TURNS :]
         resp = self.ollama.chat(
             model=self.ollama_model,
-            messages=[{"role": "system", "content": SYSTEM_PROMPT}, *self._history],
+            messages=[{"role": "system", "content": self.settings.prompt}, *self._history],
             format=REPLY_FORMAT,
             options={"num_predict": MAX_REPLY_TOKENS, "temperature": 0.3},
         )
@@ -157,14 +151,13 @@ class AudioPipeline:
         self._history.append({"role": "assistant", "content": answer})
         return answer
 
-    @staticmethod
-    def _parse_reply(content: str) -> str:
+    def _parse_reply(self, content: str) -> str:
         try:
             parsed = json.loads(content)
             answer = parsed.get("reply")
         except (json.JSONDecodeError, AttributeError):
             logger.warning("Ollama returned invalid structured reply JSON.")
-            return SAFE_REPLY
+            return self.settings.fallback
         if (
             not isinstance(answer, str)
             or not answer.strip()
@@ -175,7 +168,7 @@ class AudioPipeline:
             or "dataframe" in answer.casefold()
         ):
             logger.warning("Ollama returned non-dialogue reply; using safe fallback.")
-            return SAFE_REPLY
+            return self.settings.fallback
         return " ".join(answer.split())
 
     def _text_to_speech(self, text: str) -> tuple[bytes, int]:
@@ -247,14 +240,15 @@ class AudioPipeline:
             "model_digest": self._model_digest,
             "whisper_model": self.whisper_model,
             "compute_type": "float32",
-            "language": "de",
+            "locale": self.locale,
+            "language": self.settings.language,
             "piper_voice": Path(self.piper_voice).name,
             "sample_rate": self.sample_rate,
             "source_revision": os.environ.get("SOURCE_REVISION", "unknown"),
         }
 
     def prepare(self):
-        audio, _ = self._text_to_speech("Bereit.")
+        audio, _ = self._text_to_speech(self.settings.warmup)
         encoded = wav_to_opus(audio)
         decoded = opus_to_wav(encoded)
         self._speech_to_text(decoded)
