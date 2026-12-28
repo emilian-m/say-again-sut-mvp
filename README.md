@@ -1,50 +1,42 @@
-# Say-Again single-call audio SUT
+# Say-again receptionist
 
-A local mock voice assistant for the companion Say-Again evaluator:
-
-```text
-Ogg Opus → FFmpeg → Whisper small (CPU float32) → Ollama → Piper → Ogg Opus
-```
-
-The server accepts **one active WebSocket session**. A second connection receives `audio.error`/close 1013 and cannot reset active history. The parent event loop remains responsive while a reusable child process owns blocking STT/LLM/TTS work. A disconnected or timed-out call kills and reaps the worker process group before a new session is accepted. A cleanup failure requires service restart. Normal sequential calls reuse models and reset history.
+This repository provides the **system under test (SUT)** for the [Say-again voice evaluator](https://github.com/emilian-m/say-again-mvp). It simulates a doctor's receptionist in US English or German. It has no appointment database and receives no scenario file or expected answers.
 
 ## Run with the evaluator
 
-Use the evaluator's [local runbook](https://github.com/emilian-m/say-again-mvp/blob/codex/reliable-local-evaluation/docs/local-runbook.md). Its Compose project builds this repository, starts shared Ollama, explicitly prepares models, and runs an individual scenario or a serial batch. Set `SUT_REPO_DIR` if checkouts are not siblings.
+For a complete call, follow the evaluator's [quick local setup](https://github.com/emilian-m/say-again-mvp#quick-local-setup). Its Compose project builds both repositories, starts shared Ollama and runs the caller and judge. See the [local runbook](https://github.com/emilian-m/say-again-mvp/blob/main/docs/local-runbook.md) for batch runs, model selection and troubleshooting.
 
-The SUT never reads scenarios or expected appointment facts. It is a conversational mock with no appointment store or calendar tools.
+**Compose defaults to English. Standalone builds default to German** for compatibility with existing clients.
+
+| Locale | Piper receptionist | Whisper language |
+|---|---|---|
+| `en-US` | `en_US-kristin-medium.onnx` | `en` |
+| `de-DE` | `de_DE-kerstin-medium.onnx` | `de` |
+
+The locale selects the receptionist prompt, fallback replies, warmup and recognition language. The server uses `--locale` first, then `SUT_LOCALE`, then `de-DE`.
 
 ## Native server
 
+For standalone development, install Python 3.11+, uv, FFmpeg with libopus and libsndfile. Start Ollama at `http://127.0.0.1:11434`. Run these commands from this repository's root. Initial setup and first use require network access for uncached dependencies and models.
+
 ```bash
-uv sync --locked
-uv run --locked sayagain-ws-sut \
-  --host 127.0.0.1 --port 8765 \
-  --ollama-host http://127.0.0.1:11434 --ollama-model qwen2.5:7b \
-  --whisper-model small --piper-voice /path/to/de_DE-kerstin-medium.onnx \
-  --operation-timeout 180
+export SUT_LOCALE=en-US  # Or de-DE
+uv run --locked python -m sayagain_ws_sut.provision_voice "$SUT_LOCALE"
+uv run --locked sayagain-ws-sut --locale "$SUT_LOCALE" --operation-timeout 180
 ```
 
-Provide FFmpeg/libopus, Ollama/model, and the Piper voice plus adjacent JSON. The explicit `session.prepare` request warms the actual speech/model paths and clears warmup history; a TCP socket probe is liveness only. Uncached Whisper and Ollama models require network access. Piper reads local files only. Readiness polling never runs repeated model generation.
+The server listens on `ws://127.0.0.1:8765`. It defaults to `--ollama-model qwen2.5:7b` and `--whisper-model small`. A client can send `session.prepare` to warm the models and clear warmup history. A TCP probe checks liveness only.
 
-## Locale selection
+Provisioning replaces the selected ONNX file and adjacent JSON in the working directory after verification. Use `--directory DIRECTORY` to install elsewhere and `--piper-voice PATH` to select the corresponding ONNX file. The running server reads local voice files only.
 
-Choose one locale per Docker build. The image contains only the selected
-ONNX model and JSON configuration. German remains the default.
+## Docker builds and voice verification
 
 ```bash
 docker build -t sayagain-sut:de .
 docker build --build-arg SUT_LOCALE=en-US -t sayagain-sut:en .
 ```
 
-| Build argument / native locale | Piper model | Whisper |
-|---|---|---|
-| `de-DE` | `de_DE-kerstin-medium.onnx` | `de` |
-| `en-US` | `en_US-kristin-medium.onnx` | `en` |
-
-The server uses `--locale` when supplied, then the image's `SUT_LOCALE`,
-then `de-DE`. Switching at runtime requires supplying the matching local
-voice and adjacent JSON via `--piper-voice`. No runtime voice downloads occur.
+Each image contains one voice. The build synthesizes a greeting and checks for non-silent mono PCM at 22,050 Hz. Changing locale at runtime requires a matching local voice and sidecar.
 
 Both builds use the [pinned Piper revision](https://huggingface.co/rhasspy/piper-voices/tree/6992629d6fdfcf57cbf19cae34e747a532a390f6).
 The installer verifies SHA-256 for both files before installing either.
@@ -62,37 +54,38 @@ and the adjacent JSON's `language.code` when present. Custom filenames without
 a locale prefix require the JSON file at startup.
 See [voice credits and unresolved German weight rights](THIRD_PARTY_NOTICES.md).
 
-Each build synthesizes a greeting with real Piper and checks for
-non-silent mono PCM at 22,050 Hz. To run it natively from the repository root
-after installing dependencies, use
-
-```bash
-uv run --locked python -m sayagain_ws_sut.provision_voice en-US
-uv run --locked python -m unittest discover -s tests -p test_speech.py
-uv run --locked sayagain-ws-sut --locale en-US
-```
-
-Native tests skip absent models. Docker requires the selected model.
-The installer replaces the selected model and sidecar in the working directory
-after verification. Use `--directory` to choose another destination.
-
-The locale selects the receptionist prompt, fallback, warmup and Whisper
-language. Inspect `metadata.locale` (`de-DE` or `en-US`), `metadata.language`
-(`de` or `en`) and `metadata.piper_voice` (effective filename) in
-`session.ready` and `audio.output`.
-
 ## Protocol
 
-Send `audio.input` with `codec: opus` and base64 Ogg Opus `audio_bytes`. A successful `audio.output` contains output audio, recognized caller `transcription`, generated `response`, sample rate, actual runtime `metadata`, and model diagnostics. Send `session.prepare` to receive `session.ready` after real preparation. Malformed input and processing errors return `audio.error`; pipeline failures close the session.
+The server accepts one active WebSocket session. Send one JSON message per complete audio turn.
 
-No streaming, interruptions, Twilio Media Streams, or real appointment operations are implemented. The evaluator's separate judgment is based on response text; saved audio remains important diagnostic evidence.
+```json
+{"type":"audio.input","codec":"opus","audio_bytes":"<base64 Ogg Opus>"}
+```
+
+FFmpeg decodes the audio, Whisper recognizes the caller, Ollama generates the reply and Piper synthesizes it. The server returns `audio.output` with `audio_bytes`, `response`, `transcription`, `sample_rate`, `metadata` and diagnostics. Inspect `metadata.locale`, `metadata.language` and `metadata.piper_voice` on `session.ready` or `audio.output` to verify the effective configuration.
+
+Malformed requests, pipeline failures and timeouts return `audio.error` with a fixed message and close code 1011. Error frames and close reasons omit internal exception details. A second connection receives a busy error and close code 1013. A reusable worker keeps models loaded and resets history between sessions. A disconnect during processing or a worker timeout triggers cleanup before another call starts. Restart the service if cleanup fails.
+
+The evaluator judges the returned text and saves audio for inspection. The protocol supports complete turns only. It has no live telephone connection or interruption handling.
+
+## Logging and privacy
+
+The server omits recognized speech and receptionist replies from logs by
+default, including at `--log-level DEBUG`. To log both at INFO for a
+fictional test call, set `SAYAGAIN_LOG_TRANSCRIPTS=1` in the server process
+or pass `-e SAYAGAIN_LOG_TRANSCRIPTS=1` to `docker run`. Only the exact value
+`1` enables this. Unset it and restart the server to disable it. The
+evaluator controls its own logs separately.
+
+WebSocket replies still contain audio, transcripts and model diagnostics.
+Use trusted clients and networks. Clients can retain that data in reports
+and recordings. Restrict access to these files and container logs, review
+them before sharing and delete them when no longer needed.
 
 ## Tests and release
 
 ```bash
-uv lock --check
-uv sync --locked --extra test
 uv run --locked --extra test python -m pytest
 ```
 
-Tests include busy-connection history protection, disconnect draining and actual worker-process timeout cleanup. Docker checks lock freshness before frozen installation. Code is GPL-3.0-or-later; see [third-party notices](THIRD_PARTY_NOTICES.md) for voice/model attribution. Logs and returned diagnostics include fictional conversation/model content; use an appropriate local output location for other data.
+Native speech tests skip missing voice files. Docker builds require the selected voice. Code is GPL-3.0-or-later; see [third-party notices](THIRD_PARTY_NOTICES.md) for voice/model attribution.

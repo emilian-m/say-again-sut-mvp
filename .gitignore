@@ -7,3 +7,34 @@ __pycache__/
 
 *.onnx
 *.onnx.json
+
+# Local secrets, recordings and generated diagnostics
+.env
+.env.*
+!.env.example
+.envrc
+secrets/
+.secrets/
+secrets.*
+credentials.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.ppk
+*.jks
+id_rsa
+id_ed25519
+id_ecdsa
+*.wav
+*.ogg
+*.opus
+*.flac
+*.mp3
+*.m4a
+*.webm
+recordings/
+logs/
+*.log
+*.log.*
+say-again-demo.html

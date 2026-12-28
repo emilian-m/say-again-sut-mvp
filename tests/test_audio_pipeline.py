@@ -196,3 +196,15 @@ async def test_client_server_protocol():
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_ollama_logs_omit_credentials_and_error_body(pipeline, caplog):
+    caplog.set_level("DEBUG", logger="sayagain_ws_sut")
+    pipeline.ollama_host = "https://user:private-password@example.invalid"
+    with patch("sayagain_ws_sut.audio_pipeline.OllamaClient") as client:
+        client.return_value.list.side_effect = RuntimeError("private reply")
+        with pytest.raises(RuntimeError):
+            pipeline._ensure_model_available()
+    assert "RuntimeError" in caplog.text
+    assert "private-password" not in caplog.text
+    assert "private reply" not in caplog.text

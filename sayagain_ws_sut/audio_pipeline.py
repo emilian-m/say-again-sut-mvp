@@ -79,7 +79,7 @@ class AudioPipeline:
     def ollama(self) -> OllamaClient:
         """Lazy-load Ollama client."""
         if self._ollama is None:
-            logger.info(f"Connecting to Ollama at {self.ollama_host}...")
+            logger.info("Connecting to Ollama")
             self._ollama = OllamaClient(host=self.ollama_host, timeout=60)
             self._ensure_model_available()
         return self._ollama
@@ -101,7 +101,7 @@ class AudioPipeline:
                 self.ollama.pull(self.ollama_model)
                 logger.info(f"Successfully pulled {self.ollama_model}")
         except Exception as e:
-            logger.error(f"Failed to manage Ollama models: {e}")
+            logger.error("Failed to manage Ollama models (%s)", type(e).__name__)
             raise
 
     def _speech_to_text(self, audio_bytes: bytes, sample_rate: int = 16000) -> str:
@@ -125,12 +125,10 @@ class AudioPipeline:
             if not text:
                 logger.warning("Whisper returned empty transcription")
                 text = ""
-            else:
-                logger.debug(f"Transcribed: {text}")
 
             return text
         except Exception as e:
-            logger.error(f"Speech-to-text failed: {e}")
+            logger.error("Speech-to-text failed (%s)", type(e).__name__)
             raise
 
     def _generate_response(self, text: str) -> str:
@@ -227,7 +225,7 @@ class AudioPipeline:
                 "diagnostics": {"model_response": self._last_model_response},
             }
         except Exception as e:
-            logger.error(f"Pipeline processing failed: {e}")
+            logger.error("Pipeline processing failed (%s)", type(e).__name__)
             return {
                 "error": str(e),
                 "transcription": "",

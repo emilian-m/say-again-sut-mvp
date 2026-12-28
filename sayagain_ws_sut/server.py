@@ -6,16 +6,43 @@ import json
 import logging
 import math
 import os
+from contextlib import suppress
+
 from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
 from sayagain_ws_sut.locales import DEFAULT_LOCALE, LOCALES, resolve_voice
 from sayagain_ws_sut.worker import PipelineWorker
 
 logger = logging.getLogger(__name__)
 
 
+def _parse_request(raw):
+    message = json.loads(raw)
+    if isinstance(message, dict):
+        if message.get("type") == "session.prepare":
+            return {"op": "prepare"}
+        audio = message.get("audio_bytes")
+        if (
+            message.get("type") == "audio.input"
+            and message.get("codec") == "opus"
+            and isinstance(audio, str)
+            and audio
+        ):
+            return {"op": "audio", "audio_bytes": audio}
+    raise ValueError("Invalid request")
+
+
+async def _send_error(websocket, message):
+    # The peer may disconnect while the worker is failing.
+    with suppress(ConnectionClosed):
+        await websocket.send(json.dumps({"type": "audio.error", "message": message}))
+        await websocket.close(code=1011, reason=message)
+
+
 class SingleCallServer:
     def __init__(self, worker):
         self.worker = worker
+        self.log_transcripts = os.getenv("SAYAGAIN_LOG_TRANSCRIPTS") == "1"
         self.busy = False
 
     async def process(self, websocket, payload):
@@ -46,52 +73,39 @@ class SingleCallServer:
         # No await between testing and acquiring the reservation.
         self.busy = True
         try:
-            await self.worker.request({"op": "reset"})
+            reset = await self.worker.request({"op": "reset"})
+            if "error" in reset:
+                raise RuntimeError("Worker reset failed")
             async for raw in websocket:
                 try:
-                    message = json.loads(raw)
-                    if not isinstance(message, dict):
-                        raise ValueError("Expected JSON object")
-                    if message.get("type") == "session.prepare":
-                        result = await self.process(websocket, {"op": "prepare"})
-                        if result is None:
-                            break
-                        if "error" in result:
-                            raise RuntimeError(result["error"])
-                        await websocket.send(json.dumps({"type": "session.ready", **result}))
-                        continue
-                    if message.get("type") != "audio.input" or message.get("codec") != "opus":
-                        raise ValueError("Expected audio.input with codec opus")
-                    if (
-                        not isinstance(message.get("audio_bytes"), str)
-                        or not message["audio_bytes"]
-                    ):
-                        raise ValueError("Nonempty audio_bytes required")
-                    result = await self.process(
-                        websocket, {"op": "audio", "audio_bytes": message["audio_bytes"]}
-                    )
-                    if result is None:
-                        break
-                    if "error" in result:
-                        raise RuntimeError(result["error"])
-                    logger.info("Client said (transcribed): %s", result.get("transcription"))
-                    logger.info("SUT said: %s", result.get("response"))
-                    await websocket.send(
-                        json.dumps({"type": "audio.output", "codec": "opus", **result})
-                    )
-                except (ValueError, RuntimeError, TimeoutError) as error:
-                    await websocket.send(
-                        json.dumps(
-                            {
-                                "type": "audio.error",
-                                "message": str(error) or "Pipeline deadline exceeded",
-                            }
-                        )
-                    )
-                    await websocket.close(code=1011, reason="Pipeline failure; see server logs")
+                    request = _parse_request(raw)
+                except (ValueError, RecursionError):
+                    await _send_error(websocket, "Invalid WebSocket request")
                     break
-        except Exception:
-            logger.exception("SUT session failed")
+                result = await self.process(websocket, request)
+                if result is None:
+                    break
+                if "error" in result:
+                    raise RuntimeError("Worker operation failed")
+                if request["op"] == "prepare":
+                    await websocket.send(json.dumps({"type": "session.ready", **result}))
+                    continue
+                if self.log_transcripts:
+                    logger.info("Client said (transcribed): %r", result.get("transcription"))
+                    logger.info("SUT said: %r", result.get("response"))
+                await websocket.send(
+                    json.dumps({"type": "audio.output", "codec": "opus", **result})
+                )
+        except ConnectionClosed:
+            return
+        except Exception as error:
+            logger.error("SUT session failed (%s)", type(error).__name__)
+            # Never forward worker exceptions, request contents or diagnostic payloads.
+            message = (
+                "Pipeline deadline exceeded" if isinstance(error, TimeoutError)
+                else "Pipeline failure"
+            )
+            await _send_error(websocket, message)
         finally:
             self.busy = False
 
@@ -131,7 +145,11 @@ def main():
     args = parser.parse_args()
     if not math.isfinite(args.operation_timeout) or args.operation_timeout <= 0:
         parser.error("operation-timeout must be finite and positive")
+    # WebSocket DEBUG records include headers and full conversation frames.
+    handler = logging.StreamHandler()
+    handler.addFilter(logging.Filter("sayagain_ws_sut"))
     logging.basicConfig(
+        handlers=[handler],
         level=getattr(logging, args.log_level), format="%(asctime)s %(levelname)s %(message)s"
     )
     try:
